@@ -993,7 +993,7 @@ static int canon_menu_open(void) { return 0; }
 #else
 static int canon_menu_open(void)
 {
-    return (canon_menu_active != (int)&canon_menu_active - 4) || canon_shoot_menu_active != 0;
+    return 0;
 }
 #endif
 
