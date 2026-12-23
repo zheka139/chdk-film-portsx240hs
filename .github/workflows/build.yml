@@ -37,9 +37,51 @@ jobs:
           if (tf >= 0) { lseek(tf, 0, SEEK_END); write(tf, tl, tn); close(tf); }
           }""")
           EOF
+      - name: faster film loop
+        run: |
+          python3 - <<'EOF'
+          import re
+          s = open('core/film.c', encoding='latin-1').read()
+          def sub(pat, new):
+              global s
+              s, n = re.subn(pat, lambda m: new(m), s, count=1, flags=re.S)
+              assert n == 1, pat
+          # lookup tables replace per-pixel arithmetic
+          sub(r'int sat = s->saturation;\n', lambda m: m[0] + '''
+              unsigned short *tab = malloc(5 * LUT_SIZE * sizeof(short));
+              if (!tab) { if (nrow) free(nrow); if (vx) free(vx); if (show_dev) dev_light_end(); return; }
+              unsigned short *inR = tab, *inB = tab + LUT_SIZE;
+              unsigned short *oR = tab + 2*LUT_SIZE, *oG = tab + 3*LUT_SIZE, *oB = tab + 4*LUT_SIZE;
+              for (k = 0; k < LUT_SIZE; k++)
+              {
+                  int v = k - black; if (v < 0) v = 0;
+                  inR[k] = (v * gR) >> 12;
+                  inB[k] = (v * gB) >> 12;
+                  oR[k] = clamp(((lR[k] * igR) >> 12) + black, 0, white);
+                  oG[k] = clamp(lG[k] + black, 0, white);
+                  oB[k] = clamp(((lB[k] * igB) >> 12) + black, 0, white);
+              }
+          ''')
+          sub(r'int R  = q\[iR\]  - black;.*?B = \(B \* gB\) >> 12;\n', lambda m: '''int R  = inR[q[iR]];
+                          int G1 = q[iG1] - black; if (G1 < 0) G1 = 0;
+                          int G2 = q[iG2] - black; if (G2 < 0) G2 = 0;
+                          int B  = inB[q[iB]];
+          ''')
+          sub(r'if \(sat != ONE\)\n', lambda m: '''if (sat == 0)
+                              R = G1 = G2 = B = L;
+                          else if (sat != ONE)
+          ''')
+          sub(r'R  = lR\[clamp\(R, .*?q\[iB\]  = clamp\(B  \+ black, 0, white\);\n', lambda m: '''q[iR]  = oR[clamp(R,  0, LUT_SIZE-1)];
+                          q[iG1] = oG[clamp(G1, 0, LUT_SIZE-1)];
+                          q[iG2] = oG[clamp(G2, 0, LUT_SIZE-1)];
+                          q[iB]  = oB[clamp(B,  0, LUT_SIZE-1)];
+          ''')
+          sub(r'if \(nrow\) free\(nrow\);\n    if \(vx\) free\(vx\);\n\n', lambda m: 'free(tab);\n    ' + m[0])
+          open('core/film.c', 'w', encoding='latin-1').write(s)
+          EOF
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi zip
       - run: mkdir -p bin && make PLATFORM=sx40hs PLATFORMSUB=100i DISABLE_GCC_VERSION_CHECK=1 firzipsub
       - uses: actions/upload-artifact@v4
         with:
-          name: sx40-timing
+          name: sx40-speed
           path: bin/
