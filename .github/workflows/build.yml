@@ -27,13 +27,19 @@ jobs:
           # shooting screen: only the preset badge
           patch('core/gui_osd.c', r'void gui_draw_osd_elements\(int is_osd_edit, int is_zebra\)\n\{',
                 lambda m: m[0] + '\n    film_draw_osd(is_osd_edit);\n    return;')
-          # faster developing: build the photo loop as ARM code with full optimisation
-          patch('core/film.c', r'\nvoid film_apply\(void\)\n\{',
-                lambda m: '\n__attribute__((target("arm"), optimize("O3")))' + m[0])
+          # write the processing time of every shot to CHDK/TIME.LOG
+          patch('core/film.c', r'film_dbg_ms = get_tick_count\(\) - t_start;',
+                lambda m: m[0] + r"""
+          {
+          static char tl[64];
+          int tn = sprintf(tl, "total %u ms, wb %u ms, cache %d\n", film_dbg_ms, film_dbg_wb_ms, (int)conf.raw_cache);
+          int tf = open("A/CHDK/TIME.LOG", O_WRONLY|O_CREAT, 0777);
+          if (tf >= 0) { lseek(tf, 0, SEEK_END); write(tf, tl, tn); close(tf); }
+          }""")
           EOF
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi zip
       - run: mkdir -p bin && make PLATFORM=sx40hs PLATFORMSUB=100i DISABLE_GCC_VERSION_CHECK=1 firzipsub
       - uses: actions/upload-artifact@v4
         with:
-          name: sx40-fast
+          name: sx40-timing
           path: bin/
