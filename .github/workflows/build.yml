@@ -5,9 +5,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: presets only
+        run: |
+          python3 - <<'EOF'
+          import re
+          def patch(f, pattern, new):
+              s = open(f, encoding='latin-1').read()
+              s, n = re.subn(pattern, lambda m: new(m), s, count=1, flags=re.S)
+              assert n == 1, 'not found: ' + pattern
+              open(f, 'w', encoding='latin-1').write(s)
+          # ignore the Canon menu check
+          patch('core/film.c', r'static int canon_menu_open\(void\)\n\{.*?\n\}',
+                lambda m: 'static int canon_menu_open(void)\n{\n    return 0;\n}')
+          # ALT mode: only the preset picker, with a marker on top
+          patch('core/gui.c', r'void gui_chdk_draw\(int force_redraw\)\n\{',
+                lambda m: m[0] + '\n    film_picker_draw(force_redraw);\n    draw_string(8, 8, "PRESETS ONLY", MAKE_COLOR(COLOR_BLACK, COLOR_WHITE));\n    return;')
+          patch('core/gui.c', r'int gui_chdk_kbd_process\(\)\n\{',
+                lambda m: m[0] + '\n    film_picker_kbd();\n    return 0;')
+          patch('core/gui.c', r'void gui_chdk_kbd_process_menu_btn\(\)\n\{',
+                lambda m: m[0] + '\n    return;')
+          # shooting screen: only the preset badge
+          patch('core/gui_osd.c', r'void gui_draw_osd_elements\(int is_osd_edit, int is_zebra\)\n\{',
+                lambda m: m[0] + '\n    film_draw_osd(is_osd_edit);\n    return;')
+          # faster developing: build the photo loop as ARM code with full optimisation
+          patch('core/film.c', r'\nvoid film_apply\(void\)\n\{',
+                lambda m: '\n__attribute__((target("arm"), optimize("O3")))' + m[0])
+          EOF
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi zip
       - run: mkdir -p bin && make PLATFORM=sx40hs PLATFORMSUB=100i DISABLE_GCC_VERSION_CHECK=1 firzipsub
       - uses: actions/upload-artifact@v4
         with:
-          name: sx40-mod
+          name: sx40-fast
           path: bin/
