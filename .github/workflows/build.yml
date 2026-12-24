@@ -79,9 +79,52 @@ jobs:
           sub(r'if \(nrow\) free\(nrow\);\n    if \(vx\) free\(vx\);\n\n', lambda m: 'free(tab);\n    ' + m[0])
           open('core/film.c', 'w', encoding='latin-1').write(s)
           EOF
+      - name: no vignette, patterned grain
+        run: |
+          python3 - <<'EOF'
+          import re
+          s = open('core/film.c', encoding='latin-1').read()
+          def sub(pat, new):
+              global s
+              s, n = re.subn(pat, lambda m: new(m), s, count=1, flags=re.S)
+              assert n == 1, pat
+          # no vignette
+          sub(r'if \(conf\.film_vignette == 0\) vig = 0;\n', lambda m: m[0] + '    vig = 0;\n')
+          # grain: build a 256x128 pattern once per photo instead of new noise per pixel
+          sub(r'    for \(y = y0; y < y1; y \+= 2\)\n    \{\n        if \(show_dev', lambda m: '''    short *tile = 0;
+              int shift = 0;
+              if (amount > 0)
+              {
+                  tile = malloc(256 * 128 * sizeof(short));
+                  if (tile)
+                  {
+                      int left = 0, i;
+                      for (i = 0; i < 256 * 128; i++)
+                      {
+                          int n = noise();
+                          int up = (i >= 256) ? tile[i - 256] : 0;
+                          if (gsize == 1) { n = (2*n + left + up) >> 2; left = n; n = (n * 13) >> 3; }
+                          else if (gsize == 2) { n = ((n + 2*left + 2*up) * 13) >> 6; left = n; n = (n * 19) >> 3; }
+                          tile[i] = n;
+                      }
+                  }
+              }
+
+          ''' + m[0])
+          sub(r'        int nleft = 0;\n        int qx = 0;\n', lambda m: m[0] + '''        int qy = (y - y0) >> 1;
+                  if ((qy & 127) == 0) { noise(); shift = rng_state & 255; }
+                  short *trow = tile ? tile + (qy & 127) * 256 : 0;
+          ''')
+          sub(r'if \(amount > 0\)\n                \{\n                    int n = noise\(\);.*?int g = ', lambda m: '''if (trow)
+                          {
+                              int n = trow[(qx + shift) & 255];
+                              int g = ''')
+          sub(r'    free\(tab\);\n', lambda m: '    if (tile) free(tile);\n' + m[0])
+          open('core/film.c', 'w', encoding='latin-1').write(s)
+          EOF
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi zip
       - run: mkdir -p bin && make PLATFORM=sx40hs PLATFORMSUB=100i DISABLE_GCC_VERSION_CHECK=1 firzipsub
       - uses: actions/upload-artifact@v4
         with:
-          name: sx40-speed
+          name: sx40-turbo
           path: bin/
