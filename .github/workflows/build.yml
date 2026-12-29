@@ -129,9 +129,77 @@ jobs:
           assert n == 1
           open(f, 'w', encoding='latin-1').write(s)
           EOF
+      - name: EvMatv preset and wheel
+        run: |
+          python3 - <<'EOF'
+          import re
+          f = 'core/film.c'
+          s = open(f, encoding='latin-1').read()
+          def sub(pat, new):
+              global s
+              s, n = re.subn(pat, lambda m: new(m), s, count=1, flags=re.S)
+              assert n == 1, pat
+          # new preset at the end of the list: camera colours, grain only
+          sub(r'    \{ "Polaroid",[^\n]*\n', lambda m: m[0] + '    { "EvMatv", "EVMATV", "Grain only, camera colours", -1, Q(1.00), Q(0.00), Q(0.000), Q(1.000), { 0, 0, 0 }, { 0, 0, 0 }, 3, 0, 0 },\n')
+          # the rear wheel works like left / right
+          sub(r'switch \(kbd_get_autoclicked_key\(\)\)(?=\n    \{\n    case KEY_RIGHT: set_stock)', lambda m: 'switch (kbd_get_autoclicked_key() | get_jogdial_direction())')
+          sub(r'case KEY_RIGHT: set_stock', lambda m: 'case JOGDIAL_RIGHT:\n    ' + m[0])
+          sub(r'case KEY_LEFT:  set_stock', lambda m: 'case JOGDIAL_LEFT:\n    ' + m[0])
+          # separate loop for EvMatv
+          sub(r'    unsigned short \*lR = lut, \*lG', lambda m: '''    if (s->my_colors == -1)
+              {
+                  for (y = y0; y < y1; y += 2)
+                  {
+                      unsigned char *ra = raw + y*rowlen + x0*GROUP_BYTES;
+                      unsigned char *rb = ra + rowlen;
+                      int nleft = 0, qx = 0;
+                      if (show_dev && ((y - y0) & 15) == 0)
+                          dev_light_progress(y - y0, y1 - y0);
+                      if (amount == 0) break;
+                      for (x = 0; x < groups; x++, ra += GROUP_BYTES, rb += GROUP_BYTES)
+                      {
+                          unpack8(ra, a);
+                          unpack8(rb, b);
+                          for (k = 0; k < 8; k += 2, qx++)
+                          {
+                              q[0] = a[k]; q[1] = a[k+1]; q[2] = b[k]; q[3] = b[k+1];
+                              int n = noise();
+                              if (gsize == 1)
+                              {
+                                  n = (2*n + nleft + nrow[qx]) >> 2;
+                                  nleft = nrow[qx] = n;
+                                  n = (n * 13) >> 3;
+                              }
+                              else if (gsize == 2)
+                              {
+                                  n = ((n + 2*nleft + 2*nrow[qx]) * 13) >> 6;
+                                  nleft = nrow[qx] = n;
+                                  n = (n * 19) >> 3;
+                              }
+                              if (q[iR] >= white - 8 || q[iG1] >= white - 8 || q[iB] >= white - 8)
+                                  continue;   // leave clipped highlights alone
+                              int L = (((q[iG1] + q[iG2]) >> 1) - black);
+                              int g = (n * gamp[clamp(L >> 4, 0, 255)]) >> 12;
+                              q[iR]  = clamp(q[iR]  + ((g * igR) >> 12), 0, white);
+                              q[iG1] = clamp(q[iG1] + g, 0, white);
+                              q[iG2] = clamp(q[iG2] + g, 0, white);
+                              q[iB]  = clamp(q[iB]  + ((g * igB) >> 12), 0, white);
+                              a[k] = q[0]; a[k+1] = q[1]; b[k] = q[2]; b[k+1] = q[3];
+                          }
+                          pack8(ra, a);
+                          pack8(rb, b);
+                      }
+                  }
+                  goto grain_done;
+              }
+
+          ''' + m[0])
+          sub(r'free\(tab\);\n', lambda m: m[0] + 'grain_done:;\n')
+          open(f, 'w', encoding='latin-1').write(s)
+          EOF
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi zip
       - run: mkdir -p bin && make PLATFORM=sx40hs PLATFORMSUB=100i DISABLE_GCC_VERSION_CHECK=1 firzipsub
       - uses: actions/upload-artifact@v4
         with:
-          name: sx40-button
+          name: sx40-evmatv
           path: bin/
